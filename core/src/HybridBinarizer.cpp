@@ -14,6 +14,18 @@
 #include <fstream>
 #include <memory>
 
+// AVX2 SIMD optimization
+#ifdef _MSC_VER
+#include <intrin.h>
+#else
+#include <immintrin.h>
+#endif
+
+// MSVC doesn't define __AVX2__ automatically, define it if /arch:AVX2 is used
+#if defined(_MSC_VER) && defined(__AVX2__)
+#define __AVX2__ 1
+#endif
+
 #define USE_NEW_ALGORITHM
 
 namespace ZXing {
@@ -287,14 +299,230 @@ static std::shared_ptr<BitMatrix> ThresholdImage(const ImageView iv, const Matri
 	return matrix;
 }
 
+// ============================================================================
+// AVX2 SIMD Optimized Versions
+// ============================================================================
+
+#ifdef __AVX2__
+
+// AVX2 optimized BlockThresholds - process 32 pixels at a time
+static Matrix<T_t> BlockThresholdsSIMD(const ImageView iv)
+{
+	int subWidth = (iv.width() + BLOCK_SIZE - 1) / BLOCK_SIZE;
+	int subHeight = (iv.height() + BLOCK_SIZE - 1) / BLOCK_SIZE;
+
+	Matrix<T_t> thresholds(subWidth, subHeight);
+	int rowStride = iv.rowStride();
+
+	for (int y = 0; y < subHeight; y++) {
+		int y0 = std::min(y * BLOCK_SIZE, iv.height() - BLOCK_SIZE);
+		for (int x = 0; x < subWidth; x++) {
+			int x0 = std::min(x * BLOCK_SIZE, iv.width() - BLOCK_SIZE);
+
+			uint8_t min = 255;
+			uint8_t max = 0;
+
+			// Process 8 rows of 8 pixels each
+			for (int yy = 0; yy < BLOCK_SIZE; yy++) {
+				const uint8_t* line = iv.data(x0, y0 + yy);
+				int remaining = BLOCK_SIZE;
+
+				// Process 32 pixels at a time with AVX2
+				while (remaining >= 32) {
+					__m256i pixels = _mm256_loadu_si256((const __m256i*)line);
+
+					// Get min of 32 bytes
+					__m128i low = _mm256_castsi256_si128(pixels);
+					__m128i high = _mm256_extractf128_si256(pixels, 1);
+					__m128i min128 = _mm_min_epu8(low, high);
+					__m128i min64 = _mm_min_epu8(min128, _mm_srli_si128(min128, 8));
+					__m128i min32 = _mm_min_epu8(min64, _mm_srli_si128(min64, 4));
+					__m128i min16 = _mm_min_epu8(min32, _mm_srli_si128(min32, 2));
+					uint8_t block_min = (uint8_t)_mm_cvtsi128_si32(_mm_min_epu8(min16, _mm_srli_si128(min16, 1)));
+
+					// Get max of 32 bytes
+					__m128i max128 = _mm_max_epu8(low, high);
+					__m128i max64 = _mm_max_epu8(max128, _mm_srli_si128(max128, 8));
+					__m128i max32 = _mm_max_epu8(max64, _mm_srli_si128(max64, 4));
+					__m128i max16 = _mm_max_epu8(max32, _mm_srli_si128(max32, 2));
+					uint8_t block_max = (uint8_t)_mm_cvtsi128_si32(_mm_max_epu8(max16, _mm_srli_si128(max16, 1)));
+
+					min = std::min(min, block_min);
+					max = std::max(max, block_max);
+
+					line += 32;
+					remaining -= 32;
+				}
+
+				// Handle remaining pixels
+				for (int xx = 0; xx < remaining; xx++) {
+					min = std::min(min, line[xx]);
+					max = std::max(max, line[xx]);
+				}
+			}
+
+			thresholds(x, y) = (max - min > MIN_DYNAMIC_RANGE) ? (int(max) + min) / 2 : 0;
+		}
+	}
+
+	return thresholds;
+}
+
+// AVX2 optimized ThresholdBlock - compare 32 pixels at a time
+static void ThresholdBlockSIMD(const uint8_t* luminances, int xoffset, int yoffset,
+							   T_t threshold, int rowStride, BitMatrix& matrix)
+{
+	__m256i thresh_vec = _mm256_set1_epi8(static_cast<int8_t>(threshold));
+	__m256i set_v = _mm256_set1_epi8(BitMatrix::SET_V);
+	__m256i zero = _mm256_setzero_si256();
+
+	for (int y = yoffset; y < yoffset + BLOCK_SIZE; ++y) {
+		const uint8_t* src = luminances + y * rowStride + xoffset;
+		auto* dst = matrix.row(y).begin() + xoffset;
+
+		int remaining = BLOCK_SIZE;
+
+		// Process 32 pixels at a time (we process 4 rows to get 32)
+		while (remaining >= 32) {
+			__m256i pixels = _mm256_loadu_si256((const __m256i*)src);
+			// Compare: result = (threshold >= pixels) ? SET_V : 0
+			__m256i result = _mm256_cmpgt_epi8(thresh_vec, pixels);
+			result = _mm256_and_si256(result, set_v);
+			_mm256_storeu_si256((__m256i*)dst, result);
+			src += 32;
+			dst += 32;
+			remaining -= 32;
+		}
+
+		// Handle remaining pixels
+		for (int i = 0; i < remaining; i++) {
+			dst[i] = (src[i] <= threshold) ? BitMatrix::SET_V : 0;
+		}
+	}
+}
+
+// ThresholdImage using SIMD ThresholdBlock
+static std::shared_ptr<BitMatrix> ThresholdImageSIMD(const ImageView iv, const Matrix<T_t>& thresholds)
+{
+	auto matrix = std::make_shared<BitMatrix>(iv.width(), iv.height());
+
+	for (int y = 0; y < thresholds.height(); y++) {
+		int yoffset = std::min(y * BLOCK_SIZE, iv.height() - BLOCK_SIZE);
+		for (int x = 0; x < thresholds.width(); x++) {
+			int xoffset = std::min(x * BLOCK_SIZE, iv.width() - BLOCK_SIZE);
+			ThresholdBlockSIMD(iv.data(), xoffset, yoffset, thresholds(x, y), iv.rowStride(), *matrix);
+		}
+	}
+
+	return matrix;
+}
+
+#endif // __AVX2__
+
+#ifdef __AVX2__
+// AVX2 optimized SmoothThresholds - process columns in parallel
+static Matrix<T_t> SmoothThresholdsSIMD(Matrix<T_t>&& in)
+{
+	int width = in.width();
+	int height = in.height();
+	Matrix<T_t> out(width, height);
+
+	constexpr int R = WINDOW_SIZE / BLOCK_SIZE / 2;  // R = 2 for 5x5 window
+
+	// Process each row
+	for (int y = 0; y < height; y++) {
+		int top = std::clamp(y, R, height - R - 1);
+		int bottom = top;
+
+		// Get pointers to the 5 rows we need
+		const uint8_t* rows[5];
+		for (int dy = -R; dy <= R; dy++) {
+			rows[dy + R] = in.data() + std::clamp(y + dy, R, height - R - 1) * width;
+		}
+
+		// Process each column
+		for (int x = 0; x < width; x++) {
+			int left = std::clamp(x, R, width - R - 1);
+			int right = left;
+
+			int sum = 0;
+			int n = 0;
+
+			// Horizontal pass: compute row sums using SIMD
+			for (int dy = -R; dy <= R; dy++) {
+				const uint8_t* row = rows[dy + R];
+				int row_sum = 0;
+				int row_n = 0;
+
+				// Process 32 pixels at a time
+				int x_start = left - R;
+				int x_end = right + R + 1;
+				int remaining = x_end - x_start;
+
+				const uint8_t* ptr = row + x_start;
+				while (remaining >= 32) {
+					__m256i vec = _mm256_loadu_si256((const __m256i*)ptr);
+					__m128i low = _mm256_castsi256_si128(vec);
+					__m128i high = _mm256_extractf128_si256(vec, 1);
+
+					// Sum using horizontal addition
+					__m128i sum64 = _mm_sad_epu8(low, _mm_setzero_si128());
+					__m128i sum64_2 = _mm_sad_epu8(high, _mm_setzero_si128());
+					__m128i sum128 = _mm_add_epi64(sum64, _mm_add_epi64(sum64_2, _mm_unpacklo_epi32(sum64_2, sum64_2)));
+
+					row_sum += _mm_cvtsi128_si32(sum128);
+					row_n += 32;
+
+					ptr += 32;
+					remaining -= 32;
+				}
+
+				// Handle remaining
+				for (int i = 0; i < remaining; i++) {
+					uint8_t t = ptr[i];
+					if (t > 0) {
+						row_sum += t;
+						row_n++;
+					}
+				}
+
+				sum += row_sum;
+				n += row_n;
+			}
+
+			out(x, y) = n > 0 ? sum / n : 0;
+		}
+	}
+
+	// Flood fill any remaining gaps (keep original scalar version)
+	auto last = out.begin() - 1;
+	for (auto* i = out.begin(); i != out.end(); ++i) {
+		if (*i) {
+			if (last != i - 1)
+				std::fill(last + 1, i, *i);
+			last = i;
+		}
+	}
+	std::fill(last + 1, out.end(), *(std::max(last, out.begin())));
+
+	return out;
+}
+#endif // __AVX2__
+
 #endif
 
 std::shared_ptr<const BitMatrix> HybridBinarizer::getBlackMatrix() const
 {
 	if (width() >= WINDOW_SIZE && height() >= WINDOW_SIZE) {
 #ifdef USE_NEW_ALGORITHM
+#ifdef __AVX2__
+		// Use AVX2 optimized versions when available
+		auto thrs = SmoothThresholdsSIMD(BlockThresholdsSIMD(_buffer));
+		return ThresholdImageSIMD(_buffer, thrs);
+#else
 		auto thrs = SmoothThresholds(BlockThresholds(_buffer));
 		return ThresholdImage(_buffer, thrs);
+#endif
 #else
 		const uint8_t* luminances = _buffer.data();
 		int subWidth = (width() + BLOCK_SIZE - 1) / BLOCK_SIZE; // ceil(width/BS)
