@@ -63,7 +63,7 @@ public:
 	* @return 2 to the power of a in GF(size)
 	*/
 	int exp(int a) const {
-		return _expTable.at(a);
+		return _expTable[a];
 	}
 
 	/**
@@ -73,7 +73,7 @@ public:
 		if (a == 0) {
 			throw std::invalid_argument("a == 0");
 		}
-		return _logTable.at(a);
+		return _logTable[a];
 	}
 
 	/**

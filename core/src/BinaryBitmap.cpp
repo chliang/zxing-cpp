@@ -9,6 +9,10 @@
 
 #include <mutex>
 
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
+
 namespace ZXing {
 
 struct BinaryBitmap::Cache
@@ -22,10 +26,33 @@ BitMatrix BinaryBitmap::binarize(const uint8_t threshold) const
 	BitMatrix res(width(), height());
 
 	if (_buffer.pixStride() == 1 && _buffer.rowStride() == _buffer.width()) {
-		// Specialize for a packed buffer with pixStride 1 to support auto vectorization (16x speedup on AVX2)
+#ifdef __AVX2__
+		auto src = _buffer.data(0, 0);
+		auto end = _buffer.data(0, height());
+		auto dst = res.row(0).begin();
+		// XOR 0x80 trick: _mm256_cmpgt_epi8 is signed comparison, but pixels/threshold
+		// are unsigned [0,255]. XORing both operands with 0x80 maps [0,255] → [-128,127]
+		// preserving order, so signed > becomes unsigned >.
+		auto thresh_vec = _mm256_set1_epi8(static_cast<char>(threshold ^ 0x80));
+		auto set_v = _mm256_set1_epi8(BitMatrix::SET_V);
+		auto sign_flip = _mm256_set1_epi8(static_cast<char>(0x80));
+		auto n = static_cast<int>(end - src);
+		int i = 0;
+		for (; i + 32 <= n; i += 32) {
+			auto pixels = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i));
+			auto px_s = _mm256_xor_si256(pixels, sign_flip);
+			// pixel <= threshold (unsigned) <=> !(px_signed > thresh_signed)
+			auto gt = _mm256_cmpgt_epi8(px_s, thresh_vec);
+			auto result = _mm256_andnot_si256(gt, set_v);
+			_mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), result);
+		}
+		for (; i < n; ++i)
+			dst[i] = (src[i] <= threshold) * BitMatrix::SET_V;
+#else
 		auto dst = res.row(0).begin();
 		for (auto src = _buffer.data(0, 0), end = _buffer.data(0, height()); src != end; ++src, ++dst)
 			*dst = (*src <= threshold) * BitMatrix::SET_V;
+#endif
 	} else {
 		auto processLine = [&res, threshold](int y, const auto* src, const int stride) {
 			for (auto& dst : res.row(y)) {

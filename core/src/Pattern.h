@@ -17,6 +17,10 @@
 #include <limits>
 #include <vector>
 
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
+
 namespace ZXing {
 
 using PatternType = uint16_t;
@@ -379,6 +383,22 @@ void GetPatternRow(Range<I> b_row, PatternRow& p_row)
 	// The following code as been observed to cause a speedup of up to 30% on large images on an AVX cpu
 	// and on an a Google Pixel 3 Android phone. Your mileage may vary.
 	if constexpr (std::is_pointer_v<I> && sizeof(I) == 8 && sizeof(std::remove_pointer_t<I>) == 1) {
+#ifdef __AVX2__
+		while (bitPos + 32 < bitPosEnd) {
+			auto v0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(bitPos));
+			auto v1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(bitPos + 1));
+			auto z = _mm256_xor_si256(v0, v1);
+			if (_mm256_testz_si256(z, z)) {
+				(*intPos) += 32;
+				bitPos += 32;
+			} else {
+				int mask = _mm256_movemask_epi8(z);
+				int step = std::countr_zero(static_cast<uint32_t>(mask)) + 1;
+				(*intPos++) += step;
+				bitPos += step;
+			}
+		}
+#else
 		using simd_t = uint64_t;
 		while (bitPos < bitPosEnd - sizeof(simd_t)) {
 			auto asSimd0 = LoadU<simd_t>(bitPos);
@@ -397,6 +417,7 @@ void GetPatternRow(Range<I> b_row, PatternRow& p_row)
 				bitPos += sizeof(simd_t);
 			}
 		}
+#endif
 	}
 
 	while (++bitPos != bitPosEnd) {

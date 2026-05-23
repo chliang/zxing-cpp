@@ -42,31 +42,43 @@ DetectorResult SampleGrid(const BitMatrix& image, int width, int height, const R
 
 	BitMatrix res(width, height);
 	for (auto&& [x0, x1, y0, y1, mod2Pix] : rois) {
-		for (int y = y0; y < y1; ++y)
+		const auto _a11 = mod2Pix.a11, _a12 = mod2Pix.a12, _a13 = mod2Pix.a13;
+		const auto _a21 = mod2Pix.a21, _a22 = mod2Pix.a22, _a23 = mod2Pix.a23;
+		const auto _a31 = mod2Pix.a31, _a32 = mod2Pix.a32, _a33 = mod2Pix.a33;
+
+		for (int y = y0; y < y1; ++y) {
+			auto cy = float(y) + 0.5f;
+			auto den0  = float(_a23) * cy + float(_a33);
+			auto numX0 = float(_a21) * cy + float(_a31);
+			auto numY0 = float(_a22) * cy + float(_a32);
+			auto cx = float(x0) + 0.5f;
+			auto den  = den0  + float(_a13) * cx;
+			auto numX = numX0 + float(_a11) * cx;
+			auto numY = numY0 + float(_a12) * cx;
+			float imgW = float(image.width());
+			float imgH = float(image.height());
+
 			for (int x = x0; x < x1; ++x) {
-				auto p = mod2Pix(centered(PointI{x, y}));
-				// Due to a "numerical instability" in the PerspectiveTransform generation/application it has been observed
-				// that even though all boundary grid points get projected inside the image, it can still happen that an
-				// inner grid points is not. See #563. A true perspective transformation cannot have this property.
-				// The following check takes 100% care of the issue and turned out to be less of a performance impact than feared.
-				// TODO: Check some mathematical/numercial property of mod2Pix to determine if it is a perspective transformation.
-				if (!image.isIn(p))
+				// Reciprocal trick: 1 div + 2 mul (~30cy) instead of 2 divs (~70cy).
+				auto inv_den = 1.0f / den;
+				auto px = numX * inv_den;
+				auto py = numY * inv_den;
+
+				// Direct float comparison avoids PointF construction + template overhead.
+				if (px < 0.0f || px >= imgW || py < 0.0f || py >= imgH)
 					return {};
 
 #ifdef PRINT_DEBUG
-				log(p, 3);
+				log(PointF(px, py), 3);
 #endif
-#if 0
-				int sum = 0;
-				for (int dy = -1; dy <= 1; ++dy)
-					for (int dx = -1; dx <= 1; ++dx)
-						sum += image.get(p + PointF(dx, dy));
-				if (sum >= 5)
-#else
-				if (image.get(p))
-#endif
+				if (image.get(PointI(static_cast<int>(px), static_cast<int>(py))))
 					res.set(x, y);
+
+				numX += _a11;
+				numY += _a12;
+				den  += _a13;
 			}
+		}
 	}
 
 #ifdef PRINT_DEBUG

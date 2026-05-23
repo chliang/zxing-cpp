@@ -21,6 +21,7 @@ namespace ZXing {
 */
 class PerspectiveTransform
 {
+public:
 	using value_t = PointF::value_t;
 	value_t a11, a12, a13, a21, a22, a23, a31, a32, a33 = NAN;
 
@@ -34,12 +35,15 @@ class PerspectiveTransform
 
 	static PerspectiveTransform UnitSquareTo(const QuadrilateralF& q);
 
-public:
 	PerspectiveTransform() = default;
 	PerspectiveTransform(const QuadrilateralF& src, const QuadrilateralF& dst);
 
-	/// Project from the destination space (grid of modules) into the image space (bit matrix)
-	PointF operator()(PointF p) const;
+	PointF operator()(PointF p) const
+	{
+		auto denominator = a13 * p.x + a23 * p.y + a33;
+		return {(a11 * p.x + a21 * p.y + a31) / denominator,
+				(a12 * p.x + a22 * p.y + a32) / denominator};
+	}
 
 	bool isValid() const { return !std::isnan(a33); }
 };

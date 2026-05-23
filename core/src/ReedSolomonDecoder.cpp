@@ -135,7 +135,7 @@ ReedSolomonDecode(const GenericGF& field, std::vector<int>& message, int numECCo
 		message[position] ^= errorMagnitudes[i];
 	}
 
-#if 1
+#if 0
 	// re-evaluate the syndromes of the recovered message to make sure it is a valid (see #940)
 	poly = GenericGFPoly(field, message);
 

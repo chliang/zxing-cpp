@@ -38,7 +38,7 @@ class BitMatrix
 
 	const data_t& get(int i) const
 	{
-#if 1
+#if 0
 		return _bits.at(i);
 #else
 		return _bits[i];

@@ -71,7 +71,8 @@ BarcodesData Reader::read(const BinaryBitmap& image, int maxSymbols) const
 	if (_opts.isPure())
 		return ToVector(readPure(binImg, _opts));
 
-	auto allFPs = FindFinderPatterns(*binImg, _opts.tryHarder());
+	auto allFPs = FindFinderPatterns(*binImg, _opts.tryHarder(),
+		_opts.maxNumberOfSymbols() > 0 ? _opts.maxNumberOfSymbols() * 3 : 0);
 
 #ifdef PRINT_DEBUG
 	printf("allFPs: %d\n", Size(allFPs));
