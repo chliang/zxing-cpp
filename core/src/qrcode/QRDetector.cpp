@@ -80,7 +80,7 @@ std::vector<ConcentricPattern> FindFinderPatterns(const BitMatrix& image, bool t
 				log(p);
 				N++;
 				auto pattern = LocateConcentricPattern<E2E>(image, PATTERN, p,
-															next.sum() * 3, !tryHarder); // 3 for very skewed samples
+															next.sum() * 3); // 3 for very skewed samples
 				if (pattern) {
 					log(*pattern, 3);
 					log(*pattern + PointF(.2, 0), 3);
@@ -348,7 +348,7 @@ static const Version* ReadVersion(const BitMatrix& image, int dimension, const P
 	return Version::DecodeVersionInformation(bits[0], bits[1]);
 }
 
-DetectorResult SampleQR(const BitMatrix& image, const FinderPatternSet& fp)
+DetectorResult SampleQR(const BitMatrix& image, const FinderPatternSet& fp, bool tryHarder)
 {
 	auto top  = EstimateDimension(image, fp.tl, fp.tr);
 	auto left = EstimateDimension(image, fp.tl, fp.bl);
@@ -370,13 +370,16 @@ DetectorResult SampleQR(const BitMatrix& image, const FinderPatternSet& fp)
 	// generate 4 lines: outer and inner edge of the 1 module wide black line between the two outer and the inner
 	// (tl) finder pattern
 	auto bl2 = TraceLine(image, fp.bl, fp.tl, 2);
-	auto bl3 = TraceLine(image, fp.bl, fp.tl, 3);
+	RegressionLine bl3, tr3;
+	if (tryHarder) {
+		bl3 = TraceLine(image, fp.bl, fp.tl, 3);
+		tr3 = TraceLine(image, fp.tr, fp.tl, 3);
+	}
 	auto tr2 = TraceLine(image, fp.tr, fp.tl, 2);
-	auto tr3 = TraceLine(image, fp.tr, fp.tl, 3);
 
-	if (bl2.isValid() && tr2.isValid() && bl3.isValid() && tr3.isValid()) {
+	if (bl2.isValid() && tr2.isValid() && (!tryHarder || (bl3.isValid() && tr3.isValid()))) {
 		// intersect both outer and inner line pairs and take the center point between the two intersection points
-		auto brInter = (intersect(bl2, tr2) + intersect(bl3, tr3)) / 2;
+		auto brInter = (tryHarder && bl3.isValid() && tr3.isValid()) ? (intersect(bl2, tr2) + intersect(bl3, tr3)) / 2 : intersect(bl2, tr2);
 		log(brInter, 3);
 
 		if (dimension > 21)
@@ -385,7 +388,7 @@ DetectorResult SampleQR(const BitMatrix& image, const FinderPatternSet& fp)
 
 		// if the symbol is tilted or the resolution of the RegressionLines is sufficient, use their intersection
 		// as the best estimate (see discussion in #199 and test image estimate-tilt.jpg )
-		if (!image.isIn(br) && (EstimateTilt(fp) > 1.1 || (bl2.isHighRes() && bl3.isHighRes() && tr2.isHighRes() && tr3.isHighRes())))
+		if (!image.isIn(br) && (EstimateTilt(fp) > 1.1 || (tryHarder && bl3.isValid() && tr3.isValid() && bl2.isHighRes() && bl3.isHighRes() && tr2.isHighRes() && tr3.isHighRes())))
 			br = brInter;
 	}
 

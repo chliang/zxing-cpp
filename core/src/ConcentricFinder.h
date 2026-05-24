@@ -111,7 +111,7 @@ struct ConcentricPattern : public PointF
 };
 
 template <bool E2E = false, typename PATTERN>
-std::optional<ConcentricPattern> LocateConcentricPattern(const BitMatrix& image, PATTERN pattern, PointF center, int range, bool skipFinetune = false)
+std::optional<ConcentricPattern> LocateConcentricPattern(const BitMatrix& image, PATTERN pattern, PointF center, int range)
 {
 	auto cur = BitMatrixCursor(image, PointI(center), {});
 	int minSpread = image.width(), maxSpread = 0;
@@ -140,12 +140,7 @@ std::optional<ConcentricPattern> LocateConcentricPattern(const BitMatrix& image,
 		return {};
 
 	auto curP = PointF(cur.p);
-	std::optional<PointF> newCenter;
-	if (skipFinetune) {
-		newCenter = curP;
-	} else {
-		newCenter = FinetuneConcentricPatternCenter(image, curP, range, pattern.size());
-	}
+	auto newCenter = FinetuneConcentricPatternCenter(image, curP, range, pattern.size());
 	if (!newCenter)
 		return {};
 

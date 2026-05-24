@@ -30,7 +30,7 @@ using FinderPatternSets = std::vector<FinderPatternSet>;
 FinderPatterns FindFinderPatterns(const BitMatrix& image, bool tryHarder, int maxFPs = 0);
 FinderPatternSets GenerateFinderPatternSets(FinderPatterns& patterns);
 
-DetectorResult SampleQR(const BitMatrix& image, const FinderPatternSet& fp);
+DetectorResult SampleQR(const BitMatrix& image, const FinderPatternSet& fp, bool tryHarder = true);
 DetectorResult SampleMQR(const BitMatrix& image, const ConcentricPattern& fp);
 DetectorResult SampleRMQR(const BitMatrix& image, const ConcentricPattern& fp);
 

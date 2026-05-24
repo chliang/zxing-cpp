@@ -89,7 +89,7 @@ BarcodesData Reader::read(const BinaryBitmap& image, int maxSymbols) const
 
 			logFPSet(fpSet);
 
-			auto detectorResult = SampleQR(*binImg, fpSet);
+			auto detectorResult = SampleQR(*binImg, fpSet, _opts.tryHarder());
 			if (detectorResult.isValid()) {
 				auto decoderResult = Decode(detectorResult.bits());
 				if ((decoderResult.content().symbology.modifier == '0' && !_opts.hasFormat(BarcodeFormat::QRCodeModel1))
