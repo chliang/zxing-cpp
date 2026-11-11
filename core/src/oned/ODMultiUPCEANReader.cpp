@@ -36,7 +36,12 @@ static const int FIRST_DIGIT_ENCODINGS[] = {0x00, 0x0B, 0x0D, 0x0E, 0x13, 0x19, 
 // QZ R:    7   |   7   |   9   |   7   |        5   |        5
 
 constexpr float QUIET_ZONE_LEFT = 6;
-constexpr float QUIET_ZONE_RIGHT_EAN = 3; // used to be 6, see #526 and #558
+/* [CARD4FIX 笔3] QUIET_ZONE_RIGHT_EAN 3→2(CARD6 卡⑤ HC 锚 B4:EAN-8 sep2/sep3
+ * 全解活体=HC 无 skipSingle 门两 separator 宽全解;旧制 3→sep2 space 2 模
+ * (6px)过不了 minQuietZone*moduleSize-1(8px) 检查=主码同灭(E8(00,*) n=0
+ * 实证)。2→sep2 6px≥2*3-1=5 过,sep1 3px<5 仍拒=对齐 HC 活体双宽全解。
+ * UPC-E 右 guard 用 QUIET_ZONE_RIGHT_UPC=6 不动。 */
+constexpr float QUIET_ZONE_RIGHT_EAN = 2; // used to be 6, see #526 and #558
 constexpr float QUIET_ZONE_RIGHT_UPC = 6;
 constexpr float QUIET_ZONE_ADDON = 3;
 

@@ -80,7 +80,14 @@ BarcodeData ITFReader::decodePattern(int rowNumber, PatternView& next, std::uniq
 		return {};
 
 	// Check min length depending on whether the code covers the complete image or not
-	if (Size(txt) < (startsAtFirstBar && next.isAtLastBar() ? (minCharCount / 2) : minCharCount))
+	// [CARD4FIX 笔4] HC min_code_length=3 缺省对齐(CARD6 卡⑧ HC 锚 B6 活体:
+	// GetBarCodeParamSpecific min_code_length=3('2/5 Interleaved')+ITF-2 n=0
+	// 灭+ITF-4/6/10 n=1 解;doc "default value is 3 for '2/5 Industrial' and
+	// '2/5 Interleaved'... easily misread in clutter and text with a code
+	// length of 2")。旧制减半支 (minCharCount/2)=2→2-digit 过门与 HC 分歧
+	// (CARD6 面⑧ 契约面同步改承);减半支下限 3=2-digit 灭/4-digit 留,
+	// ITF 符号长恒偶→非减半支 ITF-only=4 与 HC 3 门判定等价不动。
+	if (Size(txt) < (startsAtFirstBar && next.isAtLastBar() ? std::max(minCharCount / 2, 3) : minCharCount))
 		return {};
 
 	Error error = _opts.validateOptionalChecksum() && !GTIN::IsCheckDigitValid(txt) ? ChecksumError() : Error();
