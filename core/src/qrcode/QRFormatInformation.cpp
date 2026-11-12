@@ -123,7 +123,13 @@ FormatInformation FormatInformation::DecodeQR(uint32_t formatInfoBits1, uint32_t
  */
 FormatInformation FormatInformation::DecodeMQR(uint32_t formatInfoBits)
 {
-	auto fi = FindBestFormatInfo({FORMAT_INFO_MASK_MICRO}, {formatInfoBits, MirrorBits(formatInfoBits)});
+	// [VK02-SEQFIX 2026-11-12] Micro QR ISO format info is a single copy
+	// (15 bits). The mirrored candidate is a QR (dual-copy) tolerance
+	// generalization that does not exist in uQR: a mirrored copy closer
+	// than the direct-read copy hijacks isMirrored=True -> transposed
+	// codeword read -> RS failure on valid symbols (BCH t=3 boundary).
+	// Read the single copy only (HC-aligned direct-read nearest neighbor).
+	auto fi = FindBestFormatInfo({FORMAT_INFO_MASK_MICRO}, {formatInfoBits});
 
 	constexpr uint8_t BITS_TO_VERSION[] = {1, 2, 2, 3, 3, 4, 4, 4};
 
@@ -131,7 +137,7 @@ FormatInformation FormatInformation::DecodeMQR(uint32_t formatInfoBits)
 	fi.ecLevel = ECLevelFromBits((fi.data >> 2) & 0x07, true);
 	fi.dataMask = static_cast<uint8_t>(fi.data & 0x03);
 	fi.microVersion = BITS_TO_VERSION[(fi.data >> 2) & 0x07];
-	fi.isMirrored = fi.bitsIndex == 1;
+	fi.isMirrored = false; // single copy; no mirrored candidate
 
 	return fi;
 }
